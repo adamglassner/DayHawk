@@ -55,6 +55,7 @@ public static class SelfTest
                 Expect(ev.End >= ev.Start, $"{ev.Title} ends before it starts");
                 Expect(ev.Overlaps(ev.Start.Date), $"{ev.Title} doesn't show on its own first day");
                 Expect(!string.IsNullOrEmpty(ev.TimeText), $"{ev.Title} has no time text");
+                Expect(ev.AllDay || ev.ShortTime.Length > 0, $"{ev.Title} has no short time");
                 Expect(!ev.TimeText.Contains("00:") && !ev.TimeText.Contains("13:"), $"{ev.Title}: 24-hour time in \"{ev.TimeText}\"");
             }
             foreach (var cal in SampleData.LinkedCalendars)

@@ -58,7 +58,7 @@ public sealed class CalendarEvent
     }
 
     /// <summary>The short time shown in a month square: "9:30a", "2p".</summary>
-    public string ShortTime => AllDay ? "" : (Start.Minute == 0 ? Start.ToString("h") : Start.ToString("h:mm")) + (Start.Hour < 12 ? "a" : "p");
+    public string ShortTime => AllDay ? "" : (Start.Minute == 0 ? Start.ToString("%h") : Start.ToString("h:mm")) + (Start.Hour < 12 ? "a" : "p");
 
     public static string Time(DateTime t) => t.ToString("h:mm tt");
 
