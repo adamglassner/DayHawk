@@ -79,30 +79,32 @@ public sealed class MonthView : UserControl
 
     private FrameworkElement Header()
     {
-        var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
-
-        var views = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var print = new Button { Style = Ui.S("GhostButton"), Margin = new Thickness(0, 0, 14, 0), ToolTip = "Print this month", Content = Ui.Icon(Ic.Print, 15) };
+        // Two rows, so it fits beside the day panel: the month's name (and Print), then the controls.
+        var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var print = new Button { Style = Ui.S("GhostButton"), ToolTip = "Print this month", VerticalAlignment = VerticalAlignment.Center, Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Icon(Ic.Print, 14).Also(i => i.Margin = new Thickness(0, 0, 7, 0)), new TextBlock { Text = "Print", VerticalAlignment = VerticalAlignment.Center } } } };
         print.Click += (_, _) => Printing.Print(_grid, Month.ToString("MMMM yyyy"));
         System.Windows.Automation.AutomationProperties.SetName(print, "Print");
-        views.Children.Add(print);
-        views.Children.Add(ViewChips.Make("month"));
+        DockPanel.SetDock(print, Dock.Right);
+        top.Children.Add(print);
+        _title.Style = Ui.S("PageTitle");
+        _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        top.Children.Add(_title);
+        sp.Children.Add(top);
+
+        var dock = new DockPanel();
+        var views = ViewChips.Make("month");
         DockPanel.SetDock(views, Dock.Right);
         dock.Children.Add(views);
-
         var nav = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var today = new Button { Style = Ui.S("GhostButton"), Content = "Today", Margin = new Thickness(0, 0, 10, 0), ToolTip = "Go to today (T)" };
         today.Click += (_, _) => GoToday();
         nav.Children.Add(today);
         nav.Children.Add(NavButton(Ic.ChevronLeft, "Previous month (Page Up)", Previous));
         nav.Children.Add(NavButton(Ic.ChevronRight, "Next month (Page Down)", Next));
-        _title.Style = Ui.S("PageTitle");
-        _title.FontSize = 24;
-        _title.TextTrimming = TextTrimming.CharacterEllipsis;
-        _title.Margin = new Thickness(14, 0, 12, 0);
-        nav.Children.Add(_title);
         dock.Children.Add(nav);
-        return dock;
+        sp.Children.Add(dock);
+        return sp;
     }
 
     private static Button NavButton(string glyph, string tip, Action onClick)
