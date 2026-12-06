@@ -177,6 +177,8 @@ public static class SelfTest
             // This and following: renames from the fifth on.
             var fifth = after.Where(x => x.IsRepeating).ElementAt(3);
             var renamed = fifth.Item.Clone();
+            renamed.Start = fifth.Start; // the editor always works on the occurrence's times
+            renamed.End = fifth.End;
             renamed.Title = "Weekly sync v2";
             CalendarStore.Update(fifth, renamed, EditScope.Following);
             after = Occ();
@@ -185,9 +187,11 @@ public static class SelfTest
             // All: on the v2 series, change the place.
             var v2 = after.First(x => x.Title == "Weekly sync v2");
             var placed = v2.Item.Clone();
+            placed.Start = v2.Start;
+            placed.End = v2.End;
             placed.Location = "Room 9";
             CalendarStore.Update(v2, placed, EditScope.All);
-            Expect(Occ().Where(x => x.Title == "Weekly sync v2").All(x => x.Location == "Room 9"), "all edit");
+            Expect(Occ().Where(x => x.Title == "Weekly sync v2").All(x => x.Location == "Room 9") && Occ().Count == 7, "all edit");
 
             // Delete one, then the rest, then undo.
             var snapshot = CalendarStore.Snapshot();
