@@ -42,7 +42,7 @@ public sealed class MonthView : UserControl
 
         var root = new Grid();
         root.ColumnDefinitions.Add(new ColumnDefinition());
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310) });
 
         // ----- Left: header + grid -----
         var left = new DockPanel { Margin = new Thickness(32, 26, 24, 24) };
@@ -97,7 +97,9 @@ public sealed class MonthView : UserControl
         nav.Children.Add(NavButton(Ic.ChevronLeft, "Previous month (Page Up)", Previous));
         nav.Children.Add(NavButton(Ic.ChevronRight, "Next month (Page Down)", Next));
         _title.Style = Ui.S("PageTitle");
-        _title.Margin = new Thickness(16, 0, 0, 0);
+        _title.FontSize = 24;
+        _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        _title.Margin = new Thickness(14, 0, 12, 0);
         nav.Children.Add(_title);
         dock.Children.Add(nav);
         return dock;
@@ -252,6 +254,11 @@ public sealed class MonthView : UserControl
                 chips.Children[i].Visibility = i < fit ? Visibility.Visible : Visibility.Collapsed;
             int hidden = events.Count - fit;
             more.Text = hidden > 0 ? $"+{hidden} more" : "";
+            // Narrow squares: drop the times so titles have room.
+            bool narrow = cell.ActualWidth < 125;
+            foreach (var chip in chips.Children.OfType<Border>())
+                if (chip.Child is DockPanel dp)
+                    foreach (var t in dp.Children.OfType<TextBlock>().Where(x => Equals(x.Tag, "time"))) t.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
             more.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
         };
 
@@ -295,7 +302,7 @@ public sealed class MonthView : UserControl
             var tint = (Color)ColorConverter.ConvertFromString(ev.Color);
             chip.Background = new SolidColorBrush(Color.FromArgb(30, tint.R, tint.G, tint.B));
             row.Children.Add(new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), Background = color, Margin = new Thickness(0, 0, 6, 0) }.Also(d => DockPanel.SetDock(d, Dock.Left)));
-            row.Children.Add(Ui.Text(ev.Start.Date < day ? "…" : ev.ShortTime, muted: true, size: 11).Also(x => { x.Margin = new Thickness(0, 0, 5, 0); DockPanel.SetDock(x, Dock.Left); }));
+            row.Children.Add(Ui.Text(ev.Start.Date < day ? "…" : ev.ShortTime, muted: true, size: 11).Also(x => { x.Margin = new Thickness(0, 0, 5, 0); x.Tag = "time"; DockPanel.SetDock(x, Dock.Left); }));
             row.Children.Add(Ui.Text(ev.Title, size: 11.5, weight: FontWeights.SemiBold));
         }
         chip.Child = row;

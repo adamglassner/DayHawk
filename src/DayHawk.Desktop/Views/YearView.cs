@@ -44,18 +44,25 @@ public sealed class YearView : UserControl
         _title.Style = Ui.S("PageTitle");
         _title.Margin = new Thickness(16, 0, 0, 0);
         nav.Children.Add(_title);
-        _summary.Style = Ui.S("Muted");
-        _summary.Margin = new Thickness(16, 6, 0, 0);
-        nav.Children.Add(_summary);
         header.Children.Add(nav);
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
+        _summary.Style = Ui.S("Muted");
+        _summary.Margin = new Thickness(2, -8, 0, 14);
+        DockPanel.SetDock(_summary, Dock.Top);
+        root.Children.Add(_summary);
 
         root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _months });
         Content = root;
         SizeChanged += (_, e) => _months.Columns = e.NewSize.Width > 1350 ? 4 : e.NewSize.Width > 900 ? 3 : 2;
         Show(Year);
-        Loaded += (_, _) => Focus();
+        Loaded += (_, _) =>
+        {
+            Focus();
+            // Bring this month into view.
+            if (Year == DateTime.Today.Year && _months.Children.Count >= DateTime.Today.Month)
+                Dispatcher.BeginInvoke(() => (_months.Children[DateTime.Today.Month - 1] as FrameworkElement)?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+        };
     }
 
     public void Show(int year)

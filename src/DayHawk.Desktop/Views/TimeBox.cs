@@ -21,7 +21,7 @@ public sealed partial class TimeBox : Grid
 
     public TimeBox()
     {
-        Width = 118;
+        Width = 134;
         Children.Add(_text);
         var drop = new Button { Style = Ui.S("BaseButton"), Padding = new Thickness(6), MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 4, 0), Content = Ui.Icon(Ic.Clock, 13, "Brush.TextMuted"), Focusable = false, ToolTip = "Pick a time" };
         drop.Click += (_, _) => Open();

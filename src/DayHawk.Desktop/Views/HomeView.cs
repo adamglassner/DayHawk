@@ -54,7 +54,7 @@ public sealed class HomeView : UserControl
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         int hour = DateTime.Now.Hour;
         string greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-        var title = new TextBlock { Text = greeting, FontSize = 30, FontWeight = FontWeights.Bold };
+        var title = new TextBlock { Text = greeting, FontSize = 27, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
         title.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
         title.SetResourceReference(TextBlock.ForegroundProperty, "Brush.HeroText");
         text.Children.Add(title);
@@ -148,7 +148,7 @@ public sealed class HomeView : UserControl
 
     private static Button HeroAction(string glyph, string label, Action onClick)
     {
-        var b = new Button { Style = Ui.S("BaseButton"), Width = 104, Padding = new Thickness(8, 12, 8, 10), Margin = new Thickness(8, 0, 0, 0) };
+        var b = new Button { Style = Ui.S("BaseButton"), Width = 94, Padding = new Thickness(6, 12, 6, 10), Margin = new Thickness(8, 0, 0, 0) };
         b.SetResourceReference(BackgroundProperty, "Brush.SidebarCard");
         var sp = new StackPanel();
         sp.Children.Add(Ui.Icon(glyph, 22, "Brush.Highlight").Also(i => i.HorizontalAlignment = HorizontalAlignment.Center));
@@ -190,7 +190,7 @@ public sealed class HomeView : UserControl
     private static FrameworkElement MiniMonthCard()
     {
         var sp = new StackPanel();
-        sp.Children.Add(Ui.CardHeader(Ic.Month, DateTime.Today.ToString("MMMM yyyy"), null, new Button { Style = Ui.S("LinkButton"), Content = "Month" }
+        sp.Children.Add(Ui.CardHeader(Ic.Month, DateTime.Today.ToString("MMM yyyy"), null, new Button { Style = Ui.S("LinkButton"), Content = "Month" }
             .Also(b => b.Click += (_, _) => MainWindow.Instance?.GoTo("month"))));
         sp.Children.Add(EventParts.MiniMonth(DateTime.Today));
         return Ui.Card(sp);

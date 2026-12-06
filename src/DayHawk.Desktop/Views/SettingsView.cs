@@ -63,16 +63,16 @@ public sealed class SettingsView : UserControl
 
     private static FrameworkElement Row(string label, UIElement control, string? hint = null)
     {
-        var grid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        texts.Children.Add(Ui.Text(label, size: 13.5));
-        if (hint != null) texts.Children.Add(Ui.Wrap(hint, muted: true, size: 11.5));
-        grid.Children.Add(texts.At(0));
-        if (control is FrameworkElement fe && fe.HorizontalAlignment == HorizontalAlignment.Stretch && control is not WrapPanel) fe.HorizontalAlignment = HorizontalAlignment.Left;
-        grid.Children.Add(control.At(1));
-        return grid;
+        var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        sp.Children.Add(Ui.Text(label, size: 13, weight: FontWeights.SemiBold));
+        if (hint != null) sp.Children.Add(Ui.Wrap(hint, muted: true, size: 11.5));
+        if (control is FrameworkElement fe)
+        {
+            fe.Margin = new Thickness(0, 6, 0, 0);
+            if (fe.HorizontalAlignment == HorizontalAlignment.Stretch && control is not WrapPanel) fe.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        sp.Children.Add(control);
+        return sp;
     }
 
     private static ComboBox Combo<T>(IEnumerable<(string Label, T Value)> items, T current, Action<T> set, double width = 200)

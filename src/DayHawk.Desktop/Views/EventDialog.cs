@@ -122,7 +122,9 @@ public sealed class EventDialog : HawkDialog
         AllDayBox.Margin = new Thickness(16, 0, 0, 0);
         DockPanel.SetDock(AllDayBox, Dock.Right);
         calRow.Children.Add(AllDayBox);
-        foreach (var c in CalendarStore.Writable) CalendarBox.Items.Add(CalendarItem(c));
+        CalendarBox.ItemTemplate = CalendarTemplate();
+        foreach (var c in CalendarStore.Writable) CalendarBox.Items.Add(c);
+        System.Windows.Automation.AutomationProperties.SetName(CalendarBox, "Calendar");
         calRow.Children.Add(CalendarBox);
         sp.Children.Add(calRow);
 
@@ -228,12 +230,23 @@ public sealed class EventDialog : HawkDialog
     private readonly TextBlock _durationText = Ui.Text("", muted: true, size: 12);
     private readonly TextBlock _repeatPreview = Ui.Text("", muted: true, size: 12);
 
-    private static ComboBoxItem CalendarItem(CalendarInfo c)
+    /// <summary>A colored dot and the calendar's name (a template, so the picked one shows in the closed box too).</summary>
+    public static DataTemplate CalendarTemplate()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(Ui.Dot(c.Color, 10).Also(d => d.Margin = new Thickness(0, 0, 9, 0)));
-        row.Children.Add(new TextBlock { Text = c.Name, VerticalAlignment = VerticalAlignment.Center });
-        return new ComboBoxItem { Content = row, Tag = c };
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        var dot = new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));
+        dot.SetValue(WidthProperty, 10.0);
+        dot.SetValue(HeightProperty, 10.0);
+        dot.SetValue(MarginProperty, new Thickness(0, 0, 9, 0));
+        dot.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        dot.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding(nameof(CalendarInfo.Color)));
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(CalendarInfo.Name)));
+        text.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        panel.AppendChild(dot);
+        panel.AppendChild(text);
+        return new DataTemplate { VisualTree = panel };
     }
 
     // ----- Filling in -----
@@ -243,7 +256,7 @@ public sealed class EventDialog : HawkDialog
         var e = _draft;
         TitleBox.Text = e.Title;
         var cal = CalendarStore.Find(e.CalendarKey);
-        foreach (ComboBoxItem item in CalendarBox.Items) if (item.Tag == cal) CalendarBox.SelectedItem = item;
+        CalendarBox.SelectedItem = CalendarBox.Items.Cast<CalendarInfo>().FirstOrDefault(c => c == cal);
         if (CalendarBox.SelectedIndex < 0 && CalendarBox.Items.Count > 0) CalendarBox.SelectedIndex = 0;
         AllDayBox.IsChecked = e.AllDay;
         StartDate.SelectedDate = e.Start.Date;
@@ -466,7 +479,7 @@ public sealed class EventDialog : HawkDialog
     {
         var (start, end) = Times();
         if (end < start) { ShowError("The end is before the start."); return false; }
-        if (CalendarBox.SelectedItem is not ComboBoxItem { Tag: CalendarInfo cal }) { ShowError("Pick a calendar."); return false; }
+        if (CalendarBox.SelectedItem is not CalendarInfo cal) { ShowError("Pick a calendar."); return false; }
         var rule = BuildRule();
         if (rule?.Until is DateTime u && u < start.Date) { ShowError("The repeat ends before the event starts."); return false; }
 

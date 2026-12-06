@@ -112,8 +112,6 @@ public sealed class TimelineView : UserControl
             work.Click += (_, _) => { App.Settings.WorkWeekOnly = work.IsChecked == true; App.Settings.Save(); Build(); };
             views.Children.Add(work);
         }
-        views.Children.Add(Small("−", "Zoom out (Ctrl+scroll)", () => Zoom(1 / 1.2)));
-        views.Children.Add(Small("+", "Zoom in (Ctrl+scroll)", () => Zoom(1.2)).Also(b => b.Margin = new Thickness(4, 0, 14, 0)));
         views.Children.Add(ViewChips.Make(ViewMode == Mode.Day ? "day" : "week"));
         DockPanel.SetDock(views, Dock.Right);
         dock.Children.Add(views);
@@ -125,7 +123,9 @@ public sealed class TimelineView : UserControl
         nav.Children.Add(ViewChips.Nav(Ic.ChevronLeft, ViewMode == Mode.Day ? "Previous day (←)" : "Previous week (←)", Previous));
         nav.Children.Add(ViewChips.Nav(Ic.ChevronRight, ViewMode == Mode.Day ? "Next day (→)" : "Next week (→)", Next));
         _title.Style = Ui.S("PageTitle");
-        _title.Margin = new Thickness(16, 0, 0, 0);
+        _title.FontSize = 24;
+        _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        _title.Margin = new Thickness(14, 0, 12, 0);
         nav.Children.Add(_title);
         dock.Children.Add(nav);
         return dock;
@@ -174,6 +174,8 @@ public sealed class TimelineView : UserControl
                 case Key.T: GoToday(); e.Handled = true; break;
             }
         }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.OemPlus or Key.Add) { Zoom(1.2); e.Handled = true; }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.OemMinus or Key.Subtract) { Zoom(1 / 1.2); e.Handled = true; }
         base.OnPreviewKeyDown(e);
     }
 
@@ -192,8 +194,8 @@ public sealed class TimelineView : UserControl
             if (Days.Count == 0) Days = week;
         }
         _title.Text = ViewMode == Mode.Day
-            ? Anchor.ToString(Anchor.Year == DateTime.Today.Year ? "dddd, MMMM d" : "dddd, MMMM d, yyyy")
-            : Days[0].Month == Days[^1].Month ? $"{Days[0]:MMMM d} – {Days[^1].Day}, {Days[^1].Year}" : $"{Days[0]:MMM d} – {Days[^1]:MMM d, yyyy}";
+            ? Anchor.ToString(Anchor.Year == DateTime.Today.Year ? "dddd, MMM d" : "ddd, MMM d, yyyy")
+            : Days[0].Month == Days[^1].Month ? $"{Days[0]:MMM d} – {Days[^1].Day}, {Days[^1].Year}" : $"{Days[0]:MMM d} – {Days[^1]:MMM d, yyyy}";
         if (App.Settings.ShowWeekNumbers) _title.Text += $"  ·  Week {Dates.WeekNumber(Days[0])}";
 
         int n = Days.Count;
@@ -356,12 +358,17 @@ public sealed class TimelineView : UserControl
             Tag = e, ClipToBounds = true,
         };
         var sp = new StackPanel();
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+        double minutes = (e.End.Date > day ? day.AddDays(1) : e.End) - (e.Start.Date < day ? day : e.Start) is var span && span.TotalMinutes > 0 ? span.TotalMinutes : 0;
+        bool compact = minutes / 60 * H < 38;
+        if (compact) block.Padding = new Thickness(6, 0, 4, 0);
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (e.Glyph != null) titleRow.Children.Add(Ui.Icon(e.Icon, 11).Also(i => { i.Foreground = Ui.Hex(e.Color); i.Margin = new Thickness(0, 0, 5, 0); }));
-        titleRow.Children.Add(Ui.Text(e.Title, size: 12.5, weight: FontWeights.SemiBold));
+        titleRow.Children.Add(Ui.Text(e.Title, size: compact ? 11.5 : 12.5, weight: FontWeights.SemiBold));
+        if (compact) titleRow.Children.Add(Ui.Text("  " + Fmt.Short(e.Start), muted: true, size: 11));
         if (e.ReminderMinutes != null && !e.ReadOnly) titleRow.Children.Add(Ui.Icon(Ic.Alert, 10, "Brush.TextMuted").Also(i => i.Margin = new Thickness(5, 0, 0, 0)));
         if (e.IsRepeating) titleRow.Children.Add(Ui.Icon(Ic.Repeat, 10, "Brush.TextMuted").Also(i => i.Margin = new Thickness(4, 0, 0, 0)));
         sp.Children.Add(titleRow);
+        if (compact) { sp.VerticalAlignment = VerticalAlignment.Center; block.Child = sp; block.ToolTip = EventParts.Tip(e); System.Windows.Automation.AutomationProperties.SetName(block, e.Title); DayPanel.SetRange(block, e, day); return block; }
         sp.Children.Add(Ui.Text(EventParts.EventTime(e, day) + (e.End > e.Start && e.Start.Date == day ? " – " + Fmt.Time(e.End) : ""), muted: true, size: 11.5));
         if (e.Location != null) sp.Children.Add(Ui.Text(e.Location, muted: true, size: 11.5));
         block.Child = sp;
@@ -571,7 +578,7 @@ public sealed class TimelineView : UserControl
         {
             double top = e.Start.Date < day ? 0 : e.Start.TimeOfDay.TotalMinutes;
             double bottom = e.End.Date > day ? 24 * 60 : e.End.TimeOfDay.TotalMinutes;
-            if (bottom < top + 20) bottom = top + 20; // tiny and zero-length events still get a clickable block
+            if (bottom < top + 25) bottom = top + 25; // tiny and zero-length events still get a clickable block
             el.SetValue(TopProperty, top);
             el.SetValue(BottomProperty, Math.Min(24 * 60, bottom));
         }
@@ -642,17 +649,23 @@ public sealed class TimelineView : UserControl
 /// <summary>The Day / Week / Month / Year / Agenda switcher and the arrow buttons shared by the calendar pages.</summary>
 public static class ViewChips
 {
+    /// <summary>A compact segmented switcher: Day | Week | Month | Year | Agenda.</summary>
     public static FrameworkElement Make(string current)
     {
-        var views = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var frame = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(3), VerticalAlignment = VerticalAlignment.Center };
+        frame.SetResourceReference(Border.BackgroundProperty, "Brush.Surface");
+        frame.SetResourceReference(Border.BorderBrushProperty, "Brush.Border");
+        var views = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (key, label, keys) in new[] { ("day", "Day", "Ctrl+1"), ("week", "Week", "Ctrl+2"), ("month", "Month", "Ctrl+3"), ("year", "Year", "Ctrl+4"), ("agenda", "Agenda", "Ctrl+5") })
         {
-            var chip = new RadioButton { Style = Ui.S("ChipRadio"), Content = label, GroupName = "Views" + current, IsChecked = key == current, Margin = new Thickness(0, 0, 6, 0), ToolTip = $"{label} ({keys})" };
-            if (key != current) chip.Click += (_, _) => MainWindow.Instance?.GoTo(key);
-            System.Windows.Automation.AutomationProperties.SetName(chip, label + " view");
-            views.Children.Add(chip);
+            bool on = key == current;
+            var b = new Button { Style = Ui.S(on ? "PrimaryButton" : "BaseButton"), Content = label, Padding = new Thickness(11, 4, 11, 4), MinHeight = 28, FontSize = 12.5, ToolTip = $"{label} ({keys})" };
+            if (!on) { b.SetResourceReference(Control.ForegroundProperty, "Brush.Text"); b.Click += (_, _) => MainWindow.Instance?.GoTo(key, force: true); }
+            System.Windows.Automation.AutomationProperties.SetName(b, label + " view");
+            views.Children.Add(b);
         }
-        return views;
+        frame.Child = views;
+        return frame;
     }
 
     public static Button Nav(string glyph, string tip, Action onClick)
