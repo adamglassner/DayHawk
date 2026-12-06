@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using DayHawk.Models;
+using DayHawk.Services;
 
 namespace DayHawk.Views;
 
@@ -48,7 +49,9 @@ public sealed class AgendaView : UserControl
         repeat.SetResourceReference(ForegroundProperty, "Brush.Text");
         repeat.Click += (_, _) => SetHideRepeating(repeat.IsChecked == true);
         right.Children.Add(repeat);
-        right.Children.Add(Ui.SoonButton("Printing the agenda", Ic.Print, "Print"));
+        var print = new Button { Style = Ui.S("GhostButton"), Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Icon(Ic.Print, 14).Also(i => i.Margin = new Thickness(0, 0, 7, 0)), new TextBlock { Text = "Print", VerticalAlignment = VerticalAlignment.Center } } } };
+        print.Click += (_, _) => Printing.Print(_list, $"Agenda · {DateTime.Today:MMM d} – {DateTime.Today.AddDays(Days - 1):MMM d, yyyy}");
+        right.Children.Add(print);
         DockPanel.SetDock(right, Dock.Right);
         bar.Children.Add(right);
         var chips = new WrapPanel();
@@ -79,7 +82,7 @@ public sealed class AgendaView : UserControl
     }
 
     /// <summary>The events the list shows for one day, after the filters.</summary>
-    public List<CalendarEvent> EventsOn(DateTime day) => SampleData.On(day)
+    public List<CalendarEvent> EventsOn(DateTime day) => CalendarStore.On(day)
         .Where(e => Filter switch { AgendaFilter.MyCalendars => e.App == null, AgendaFilter.LinkedApps => e.App != null, _ => true })
         .Where(e => !HideRepeating || e.Repeat == null)
         .ToList();
@@ -106,7 +109,7 @@ public sealed class AgendaView : UserControl
                 .Also(t => t.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont")));
             big.Children.Add(Ui.Text(day.ToString("MMM"), muted: true, size: 13).Also(t => { t.Margin = new Thickness(6, 6, 0, 0); }));
             head.Children.Add(big);
-            head.Children.Add(Ui.Text(SampleData.DayName(day) is "Today" or "Tomorrow" ? SampleData.DayName(day) : day.ToString("dddd"), muted: true, size: 12.5));
+            head.Children.Add(Ui.Text(Dates.DayName(day) is "Today" or "Tomorrow" ? Dates.DayName(day) : day.ToString("dddd"), muted: true, size: 12.5));
             grid.Children.Add(head.At(0));
 
             var rows = new StackPanel();
@@ -122,6 +125,6 @@ public sealed class AgendaView : UserControl
             empty.Children.Add(Ui.Text("Try another filter, or show more calendars in the sidebar.", muted: true).Also(t => t.HorizontalAlignment = HorizontalAlignment.Center));
             _list.Children.Add(empty);
         }
-        _count.Text = $"Next {Days} days · {HomeView.Plural(RowCount, "event")} on {HomeView.Plural(DayCount, "day")}";
+        _count.Text = $"Next {Days} days · {Dates.Plural(RowCount, "event")} on {Dates.Plural(DayCount, "day")}";
     }
 }

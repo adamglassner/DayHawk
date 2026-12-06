@@ -42,7 +42,7 @@ public sealed class LinkedAppsView : UserControl
         label.Children.Add(new TextBlock { Text = "Bytehawk apps", Style = Ui.S("CardTitle"), VerticalAlignment = VerticalAlignment.Center });
         root.Children.Add(label);
         var grid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, -16, 6) };
-        foreach (var app in SampleData.Apps)
+        foreach (var app in LinkedApps.All)
         {
             grid.Children.Add(AppCard(app).Also(c => c.Margin = new Thickness(0, 0, 16, 16)));
             CardCount++;
@@ -69,14 +69,19 @@ public sealed class LinkedAppsView : UserControl
         text.Children.Add(title);
         text.Children.Add(Ui.Wrap("DayHawk works fine on its own. When you also use TaskHawk, PlanHawk, NoteHawk or another Bytehawk app, link it here and its due dates, milestones, bills and meetings show up on your calendar in their own color. Change something in DayHawk and the app updates too.",
             size: 13.5, lineHeight: 21).Also(t => { t.SetResourceReference(TextBlock.ForegroundProperty, "Brush.HeroMuted"); t.Margin = new Thickness(0, 8, 0, 0); }));
-        text.Children.Add(Ui.Wrap("In this preview, each app's switch shows or hides its sample dates. Linking your real apps is coming soon.",
+        text.Children.Add(Ui.Wrap("Linking your real apps is coming next. Until then, preview how their dates will look with sample data.",
             size: 12.5, lineHeight: 19).Also(t => { t.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Highlight"); t.Margin = new Thickness(0, 10, 0, 0); }));
+        var preview = new CheckBox { Content = "Preview sample dates from Bytehawk apps", IsChecked = App.Settings.ShowLinkedSamples, Margin = new Thickness(0, 12, 0, 0) };
+        preview.SetResourceReference(ForegroundProperty, "Brush.HeroText");
+        preview.Click += (_, _) => { App.Settings.ShowLinkedSamples = preview.IsChecked == true; App.Settings.Save(); CalendarStore.RefreshLinked(); };
+        System.Windows.Automation.AutomationProperties.SetName(preview, "Preview sample dates");
+        text.Children.Add(preview);
         grid.Children.Add(text.At(0));
 
         // A little diagram: three apps flowing into DayHawk and back.
         var flow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var apps = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        foreach (var app in new[] { SampleData.TaskHawk, SampleData.PlanHawk, SampleData.LedgerHawk })
+        foreach (var app in new[] { LinkedApps.TaskHawk, LinkedApps.PlanHawk, LinkedApps.LedgerHawk })
         {
             var chip = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6, 12, 6), Margin = new Thickness(0, 3, 0, 3) };
             chip.SetResourceReference(Border.BackgroundProperty, "Brush.SidebarCard");
@@ -112,7 +117,8 @@ public sealed class LinkedAppsView : UserControl
 
     private FrameworkElement AppCard(LinkedApp app)
     {
-        var cal = SampleData.CalendarFor(app);
+        var cal = CalendarStore.CalendarFor(app);
+        bool hasSample = SampleData.LinkedCalendars().Any(c => c.AppName == app.Name);
         var sp = new StackPanel();
 
         // Top: colored tile, name and kind, status
@@ -158,12 +164,12 @@ public sealed class LinkedAppsView : UserControl
             System.Windows.Automation.AutomationProperties.SetName(show, $"Show {app.Name} sample dates");
             _switches.Add(show);
             foot.Children.Add(show);
-            int upcoming = SampleData.Events.Count(e => e.Calendar == cal && e.Start.Date >= DateTime.Today && e.Start.Date <= DateTime.Today.AddDays(30));
-            sp.Children.Add(Ui.Text($"{HomeView.Plural(upcoming, "item")} in the next 30 days", muted: true, size: 12).Also(t => t.Margin = new Thickness(24, 6, 0, 0)));
+            int upcoming = CalendarStore.Between(DateTime.Today, DateTime.Today.AddDays(31)).Count(e => e.Calendar == cal);
+            sp.Children.Add(Ui.Text($"{Dates.Plural(upcoming, "item")} in the next 30 days", muted: true, size: 12).Also(t => t.Margin = new Thickness(24, 6, 0, 0)));
         }
         else
         {
-            foot.Children.Add(Ui.Text($"Comes with a future {app.Name} update.", muted: true, size: 12.5));
+            foot.Children.Add(Ui.Text(hasSample ? "Turn on the preview above to see sample dates." : $"Comes with a future {app.Name} update.", muted: true, size: 12.5));
         }
         sp.Children.Add(foot);
 
@@ -175,7 +181,7 @@ public sealed class LinkedAppsView : UserControl
     /// <summary>Shows or hides an app's sample calendar the same way its switch does (used by the self-test).</summary>
     public static void Toggle(LinkedApp app)
     {
-        if (SampleData.CalendarFor(app) is CalendarInfo cal) MainWindow.Instance?.ToggleCalendar(cal);
+        if (CalendarStore.CalendarFor(app) is CalendarInfo cal) MainWindow.Instance?.ToggleCalendar(cal);
     }
 
     private static FrameworkElement Planned()

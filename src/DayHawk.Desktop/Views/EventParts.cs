@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using DayHawk.Models;
+using DayHawk.Services;
 
 namespace DayHawk.Views;
 
@@ -43,7 +44,7 @@ public static class EventParts
 
         // Time column
         var time = new StackPanel { Width = compact ? 74 : 92, VerticalAlignment = VerticalAlignment.Top };
-        if (showDay) time.Children.Add(Ui.Text(SampleData.DayName(ev.Start), size: 12, weight: FontWeights.SemiBold));
+        if (showDay) time.Children.Add(Ui.Text(Dates.DayName(ev.Start), size: 12, weight: FontWeights.SemiBold));
         time.Children.Add(Ui.Text(ev.AllDay ? "All day" : EventTime(ev, onDay), muted: !showDay, size: 12));
         DockPanel.SetDock(time, Dock.Left);
         row.Children.Add(time);
@@ -67,11 +68,54 @@ public static class EventParts
 
         b.Content = row;
         if (selected) b.SetResourceReference(Control.BackgroundProperty, "Brush.RowSelected");
+        b.ContextMenu = Menu(ev);
         if (onClick != null) { b.ToolTip = "Show details"; b.Click += (_, _) => onClick(ev); }
         else b.Click += (_, _) => MainWindow.Instance?.OpenDay(onDay ?? ev.Start, ev);
         System.Windows.Automation.AutomationProperties.SetName(b, ev.Title);
         return b;
     }
+
+    /// <summary>Right-click menu for an event: Open, Edit, Duplicate, Delete (Open only for read-only items).</summary>
+    public static ContextMenu Menu(CalendarEvent e)
+    {
+        var menu = new ContextMenu();
+        MenuItem Item(string header, string glyph, Action click)
+        {
+            var mi = new MenuItem { Header = header, Icon = Ui.Icon(glyph, 14) };
+            mi.Click += (_, _) => click();
+            menu.Items.Add(mi);
+            return mi;
+        }
+        Item("Show on Month", Ic.Month, () => MainWindow.Instance?.OpenDay(e.Start, e));
+        if (e.ReadOnly)
+        {
+            Item("Details", Ic.Info, () => EventInfoDialog.Show(e));
+            return menu;
+        }
+        Item("Edit…", Ic.CalendarClock, () => EventDialog.Edit(e));
+        Item("Duplicate", Ic.Add, () => Duplicate(e));
+        menu.Items.Add(new Separator());
+        Item("Delete", Ic.Delete, () => EventDialog.Delete(e));
+        return menu;
+    }
+
+    /// <summary>Opens a copy of an event (as a one-off) in the editor.</summary>
+    public static void Duplicate(CalendarEvent e)
+    {
+        var copy = e.Item.Copy();
+        copy.Start = e.Start;
+        copy.End = e.End;
+        copy.Repeat = null;
+        copy.Skipped = [];
+        copy.IsSample = false;
+        copy.Title += " (copy)";
+        EventDialog.New(copy);
+    }
+
+    /// <summary>The hover text for an event: title, when, where, calendar, repeat.</summary>
+    public static string Tip(CalendarEvent e) =>
+        $"{e.Title}\n{e.Start:ddd, MMM d} · {e.TimeText}" + (e.Location != null ? $"\n{e.Location}" : "") +
+        $"\n{e.Calendar.Name}" + (e.Repeat != null ? $"\n{e.Repeat}" : "") + (e.App != null ? $"\nFrom {e.App.Name}" : "");
 
     /// <summary>Start time, or "Until 3:00 PM" / "Continues" on the later days of an event that runs past midnight.</summary>
     public static string EventTime(CalendarEvent ev, DateTime? onDay)
@@ -86,16 +130,16 @@ public static class EventParts
     {
         var sp = new StackPanel();
         var days = new UniformGrid { Columns = 7 };
-        foreach (var name in new[] { "S", "M", "T", "W", "T", "F", "S" })
+        foreach (var name in Dates.WeekDays.Select(d => d.ToString()[..1]))
             days.Children.Add(Ui.Text(name, muted: true, size: 11, weight: FontWeights.SemiBold).Also(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 0, 0, 6); }));
-        var start = SampleData.GridStart(month);
+        var start = Dates.GridStart(month);
         for (int i = 0; i < 42; i++)
         {
             var day = start.AddDays(i);
             bool inMonth = day.Month == month.Month;
             bool isToday = day == DateTime.Today;
             bool isSelected = selected is DateTime s && s.Date == day;
-            int count = SampleData.On(day).Count;
+            int count = CalendarStore.On(day).Count;
 
             var cell = new Grid { Height = 30 };
             var circle = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), HorizontalAlignment = HorizontalAlignment.Center };

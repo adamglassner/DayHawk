@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     public static MainWindow? Instance { get; private set; }
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
+    private readonly DispatcherTimer _hourly = new() { Interval = TimeSpan.FromHours(1) };
 
     /// <summary>The day the Month page has picked (and shows beside the grid).</summary>
     public DateTime SelectedDay { get; set; } = DateTime.Today;
@@ -26,10 +27,11 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Instance = this;
-        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); HideToast(); };
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); HideToast(); _undo = null; };
 
         NavList.ItemsSource = ModuleCatalog.Sidebar;
         BuildCalendarLists();
+        CalendarStore.Changed += OnStoreChanged;
 
         App.ThemeChanged += OnThemeChanged;
         SourceInitialized += (_, _) => SystemTheme.ApplyTitleBar(this, App.IsDark);
@@ -40,6 +42,12 @@ public partial class MainWindow : Window
         {
             if (SelfTest.IsRunning) { Application.Current.Shutdown(await SelfTest.RunAsync(this)); return; }
             if (Screenshots.IsRunning) { Application.Current.Shutdown(await Screenshots.RunAsync(this)); return; }
+            if (CalendarStore.LoadError != null)
+                HawkDialog.Info("Couldn't read your calendar", $"DayHawk couldn't read calendar.json ({CalendarStore.LoadError}). A copy was kept in the data folder, and DayHawk started with an empty calendar.", Ic.Warning);
+            Reminders.Start();
+            _ = Ics.RefreshDueAsync();
+            _hourly.Tick += async (_, _) => await Ics.RefreshDueAsync();
+            _hourly.Start();
         };
 
         GoTo(App.StartPage ?? "home");
@@ -79,15 +87,38 @@ public partial class MainWindow : Window
     private void Show(ModuleInfo module)
     {
         _currentKey = module.Key;
-        FrameworkElement page = module.Key switch
-        {
-            "home" => new HomeView(),
-            "month" => new MonthView(),
-            "agenda" => new AgendaView(),
-            "linked" => new LinkedAppsView(),
-            _ => new ComingSoonView(module),
-        };
+        FrameworkElement page = MakePage(module);
         SetPage(page);
+    }
+
+    private static FrameworkElement MakePage(ModuleInfo module) => module.Key switch
+    {
+        "home" => new HomeView(),
+        "day" => new TimelineView(TimelineView.Mode.Day),
+        "week" => new TimelineView(TimelineView.Mode.Week),
+        "month" => new MonthView(),
+        "year" => new YearView(),
+        "agenda" => new AgendaView(),
+        "schedule" => new FindTimeView(),
+        "linked" => new LinkedAppsView(),
+        "search" => new SearchView(),
+        "settings" => new SettingsView(),
+        _ => new ComingSoonView(module),
+    };
+
+    /// <summary>Pages that fill the window (their own scrolling) instead of the usual scrolling page.</summary>
+    private static bool FillsWindow(FrameworkElement page) => page is MonthView or TimelineView or YearView;
+
+    /// <summary>Redraws after events or calendars change (Settings redraws itself, so it's left alone).</summary>
+    private void OnStoreChanged()
+    {
+        BuildCalendarLists();
+        if (CurrentPage is SettingsView) return;
+        // Keep the current scroll position on scrolling pages.
+        double offset = PageHost.Content is ScrollViewer sv ? sv.VerticalOffset : 0;
+        Refresh();
+        if (PageHost.Content is ScrollViewer nsv && offset > 0) Dispatcher.BeginInvoke(() => nsv.ScrollToVerticalOffset(offset), DispatcherPriority.Loaded);
+        Reminders.Refresh();
     }
 
     /// <summary>Opens the Month page on a day, optionally with one event's details showing.</summary>
@@ -101,10 +132,8 @@ public partial class MainWindow : Window
     /// <summary>Shows or hides a calendar everywhere, keeping the current page and day.</summary>
     public void ToggleCalendar(CalendarInfo calendar)
     {
-        calendar.IsVisible = !calendar.IsVisible;
-        if (SelectedEvent != null && !SelectedEvent.Calendar.IsVisible) SelectedEvent = null;
-        BuildCalendarLists();
-        Refresh();
+        if (SelectedEvent != null && SelectedEvent.Calendar == calendar && calendar.IsVisible) SelectedEvent = null;
+        CalendarStore.SetVisible(calendar, !calendar.IsVisible);
     }
 
     /// <summary>Rebuilds the page that's showing (after a calendar is shown or hidden).</summary>
@@ -114,14 +143,7 @@ public partial class MainWindow : Window
         var module = ModuleCatalog.Find(_currentKey);
         if (module == null) return;
         _currentKey = module.Key;
-        FrameworkElement page = module.Key switch
-        {
-            "home" => new HomeView(),
-            "month" => new MonthView(),
-            "agenda" => new AgendaView(),
-            "linked" => new LinkedAppsView(),
-            _ => new ComingSoonView(module),
-        };
+        FrameworkElement page = MakePage(module);
         SetPage(page, animate: false);
     }
 
@@ -130,7 +152,7 @@ public partial class MainWindow : Window
     private void SetPage(FrameworkElement page, bool animate = true)
     {
         // The month grid fills the window; every other page scrolls with the usual Hawkline margins.
-        FrameworkElement host = page is MonthView
+        FrameworkElement host = FillsWindow(page)
             ? page
             : new ScrollViewer
             {
@@ -155,9 +177,13 @@ public partial class MainWindow : Window
     private void BuildCalendarLists()
     {
         MyCalendarList.Children.Clear();
-        foreach (var cal in SampleData.MyCalendars) MyCalendarList.Children.Add(CalendarRow(cal));
+        foreach (var cal in CalendarStore.MyCalendars) MyCalendarList.Children.Add(CalendarRow(cal));
+        SubscriptionList.Children.Clear();
+        foreach (var cal in CalendarStore.Subscriptions) SubscriptionList.Children.Add(CalendarRow(cal));
+        SubscriptionSection.Visibility = SubscriptionList.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         LinkedCalendarList.Children.Clear();
-        foreach (var cal in SampleData.LinkedCalendars) LinkedCalendarList.Children.Add(CalendarRow(cal));
+        foreach (var cal in CalendarStore.Linked) LinkedCalendarList.Children.Add(CalendarRow(cal));
+        LinkedSection.Visibility = CalendarStore.Linked.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>A sidebar row with a colored check box: click to show or hide the calendar.</summary>
@@ -193,15 +219,55 @@ public partial class MainWindow : Window
         };
         System.Windows.Automation.AutomationProperties.SetName(b, cal.Name);
         b.Click += (_, _) => ToggleCalendar(cal);
+        b.ContextMenu = CalendarMenu(cal);
         return b;
+    }
+
+    /// <summary>Right-click menu for a calendar in the sidebar.</summary>
+    private ContextMenu CalendarMenu(CalendarInfo cal)
+    {
+        var menu = new ContextMenu();
+        void Item(string header, string glyph, Action click)
+        {
+            var mi = new MenuItem { Header = header, Icon = Ui.Icon(glyph, 14) };
+            mi.Click += (_, _) => click();
+            menu.Items.Add(mi);
+        }
+        Item(cal.IsVisible ? "Hide" : "Show", cal.IsVisible ? Ic.EyeOff : Ic.Eye, () => ToggleCalendar(cal));
+        Item("Show only this calendar", Ic.Eye, () =>
+        {
+            foreach (var c in CalendarStore.AllCalendars) c.IsVisible = c == cal;
+            CalendarStore.Touch();
+        });
+        Item("Show all calendars", Ic.CalendarMultiple, () =>
+        {
+            foreach (var c in CalendarStore.AllCalendars) c.IsVisible = true;
+            CalendarStore.Touch();
+        });
+        if (cal.IsLinked) { menu.Items.Add(new Separator()); Item("Linked apps…", Ic.Link, () => GoTo("linked")); return menu; }
+        menu.Items.Add(new Separator());
+        if (!cal.ReadOnly) Item($"New event in {cal.Name}", Ic.CalendarAdd, () => { var d = EventDialog.Draft(EventDialog.NextSlot(SelectedDay)); d.CalendarKey = cal.Key; EventDialog.New(d); });
+        if (cal.IsSubscription) Item("Update now", Ic.Sync, async () => { var err = await Ics.RefreshAsync(cal); Toaster.Show(err == null ? $"{cal.Name} is up to date." : $"Couldn't update {cal.Name}: {err}"); });
+        Item("Edit…", Ic.Settings, () => CalendarDialog.Edit(cal));
+        Item("Export to .ics…", Ic.Export, () => SettingsView.ExportIcs([cal]));
+        menu.Items.Add(new Separator());
+        Item(cal.IsSubscription ? "Unsubscribe" : "Delete…", Ic.Delete, () => CalendarDialog.Delete(cal));
+        return menu;
     }
 
     // ----- Sidebar buttons -----
 
-    private void NewEvent_Click(object sender, RoutedEventArgs e) => Toaster.Soon("Adding events");
-    private void NewCalendar_Click(object sender, RoutedEventArgs e) => Toaster.Soon("New calendars");
+    private void NewEvent_Click(object sender, RoutedEventArgs e) => NewEvent();
+    private void NewCalendar_Click(object sender, RoutedEventArgs e) => CalendarDialog.New();
     private void ManageLinks_Click(object sender, RoutedEventArgs e) => GoTo("linked");
-    private void Search_Click(object sender, MouseButtonEventArgs e) => Toaster.Soon("Search");
+    private void Search_Click(object sender, MouseButtonEventArgs e) => GoTo("search", force: true);
+
+    /// <summary>New event on the picked day (today unless a calendar page has another day picked).</summary>
+    public void NewEvent()
+    {
+        var day = _currentKey is "month" or "day" or "week" ? SelectedDay : DateTime.Today;
+        EventDialog.New(EventDialog.Draft(EventDialog.NextSlot(day)));
+    }
     private void Settings_Click(object sender, RoutedEventArgs e) => GoTo("settings");
     private void Theme_Click(object sender, RoutedEventArgs e) => App.SetThemePreference(App.IsDark ? AppTheme.Light : AppTheme.Dark);
 
@@ -211,9 +277,15 @@ public partial class MainWindow : Window
         {
             switch (e.Key)
             {
-                case Key.N: Toaster.Soon("Adding events"); e.Handled = true; break;
-                case Key.F: Toaster.Soon("Search"); e.Handled = true; break;
+                case Key.N: NewEvent(); e.Handled = true; break;
+                case Key.F: GoTo("search", force: true); e.Handled = true; break;
                 case Key.T: OpenDay(DateTime.Today); e.Handled = true; break;
+                case Key.Z when Keyboard.FocusedElement is not TextBox: Undo(); e.Handled = true; break;
+                case Key.D1: SelectedDay = DateTime.Today; GoTo("day", force: true); e.Handled = true; break;
+                case Key.D2: GoTo("week", force: true); e.Handled = true; break;
+                case Key.D3: GoTo("month", force: true); e.Handled = true; break;
+                case Key.D4: GoTo("year", force: true); e.Handled = true; break;
+                case Key.D5: GoTo("agenda", force: true); e.Handled = true; break;
                 case Key.OemComma: GoTo("settings"); e.Handled = true; break;
             }
         }
@@ -236,8 +308,33 @@ public partial class MainWindow : Window
 
     // ----- Toast -----
 
+    private Action? _undo;
+
+    /// <summary>Shows a message with an Undo button (Ctrl+Z also works for a while).</summary>
+    public void ShowUndo(string message, Action undo)
+    {
+        if (SelfTest.IsRunning) { _undo = undo; return; }
+        ShowToast(message);
+        _undo = undo;
+        ToastUndo.Visibility = Visibility.Visible;
+        _toastTimer.Interval = TimeSpan.FromSeconds(6);
+    }
+
+    public void Undo()
+    {
+        var u = _undo;
+        _undo = null;
+        if (u == null) return;
+        u();
+        ShowToast("Undone.");
+    }
+
+    private void ToastUndo_Click(object sender, RoutedEventArgs e) => Undo();
+
     public void ShowToast(string message)
     {
+        ToastUndo.Visibility = Visibility.Collapsed;
+        _toastTimer.Interval = TimeSpan.FromSeconds(2.6);
         ToastText.Text = message;
         Toast.Visibility = Visibility.Visible;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -292,6 +389,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         App.ThemeChanged -= OnThemeChanged;
+        CalendarStore.Changed -= OnStoreChanged;
         base.OnClosed(e);
         Application.Current.Shutdown();
     }

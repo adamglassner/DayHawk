@@ -1,50 +1,117 @@
+using System.Text.Json.Serialization;
+
 namespace DayHawk.Models;
 
-/// <summary>One calendar: either one of your own (Personal, Work…) or one that comes from another Bytehawk app
-/// (TaskHawk due dates, PlanHawk milestones…). Hidden calendars keep their events but don't show them.</summary>
+/// <summary>One calendar: one of your own (Personal, Work…), a subscription to an online .ics calendar, or one that
+/// comes from another Bytehawk app (TaskHawk due dates, PlanHawk milestones…). Hidden calendars keep their events but
+/// don't show them.</summary>
 public sealed class CalendarInfo
 {
-    public required string Key { get; init; }
-    public required string Name { get; init; }
+    public string Key { get; set; } = Guid.NewGuid().ToString("N")[..10];
+    public string Name { get; set; } = "Calendar";
     /// <summary>Hex color for dots, chips and bars.</summary>
-    public required string Color { get; init; }
-    public string Glyph { get; init; } = Ic.Calendar;
-    /// <summary>The Bytehawk app this calendar is linked from, or null for your own calendars.</summary>
-    public LinkedApp? App { get; init; }
+    public string Color { get; set; } = "#E0533D";
+    public string Glyph { get; set; } = Ic.Calendar;
     public bool IsVisible { get; set; } = true;
-    public bool IsLinked => App != null;
+
+    /// <summary>For a subscribed calendar: the address of its .ics file (refreshed every few hours). Read-only.</summary>
+    public string? Url { get; set; }
+    public DateTime? LastRefresh { get; set; }
+    public string? RefreshError { get; set; }
+
+    /// <summary>The Bytehawk app this calendar is linked from (by name), or null for your own calendars.</summary>
+    public string? AppName { get; set; }
+
+    [JsonIgnore] public LinkedApp? App => AppName == null ? null : LinkedApps.Find(AppName);
+    [JsonIgnore] public bool IsLinked => AppName != null;
+    [JsonIgnore] public bool IsSubscription => Url != null;
+    /// <summary>Events can't be added or changed here (linked and subscribed calendars).</summary>
+    [JsonIgnore] public bool ReadOnly => IsLinked || IsSubscription;
 }
 
-/// <summary>Something on the calendar. Linked-app items (tasks, bills, inspections…) are events too, from their app's calendar.</summary>
-public sealed class CalendarEvent
+/// <summary>An event as it's saved: once, or a repeating series (with a <see cref="RepeatRule"/> and skipped dates).
+/// All-day events run from <see cref="Start"/>'s date to <see cref="End"/>'s date, both included.</summary>
+public sealed class EventItem
 {
-    public required string Title { get; init; }
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Title { get; set; } = "";
+    public string CalendarKey { get; set; } = "personal";
+    public DateTime Start { get; set; }
+    public DateTime End { get; set; }
+    public bool AllDay { get; set; }
+    public string? Location { get; set; }
+    public string? Notes { get; set; }
+    public RepeatRule? Repeat { get; set; }
+    /// <summary>Dates (of an occurrence's start) that were deleted from the series.</summary>
+    public List<DateTime> Skipped { get; set; } = [];
+    /// <summary>Minutes before the start to remind you; for all-day events, counted back from the reminder time on the
+    /// day (9:00 AM by default). Null = no reminder.</summary>
+    public int? ReminderMinutes { get; set; }
+    /// <summary>Overrides the calendar's icon (a task box, a bill…).</summary>
+    public string? Glyph { get; set; }
+    /// <summary>For linked items that can be finished (tasks, inspections): already done?</summary>
+    public bool IsDone { get; set; }
+    /// <summary>Added with "Load sample events" (so they can be removed again).</summary>
+    public bool IsSample { get; set; }
+    /// <summary>The id in the .ics file it was imported or subscribed from.</summary>
+    public string? Uid { get; set; }
+    public DateTime Created { get; set; } = DateTime.Now;
+    public DateTime Updated { get; set; } = DateTime.Now;
+
+    [JsonIgnore] public TimeSpan Length => AllDay ? End.Date - Start.Date : End - Start;
+
+    public EventItem Clone() => new()
+    {
+        Id = Id, Title = Title, CalendarKey = CalendarKey, Start = Start, End = End, AllDay = AllDay, Location = Location,
+        Notes = Notes, Repeat = Repeat?.Clone(), Skipped = [.. Skipped], ReminderMinutes = ReminderMinutes, Glyph = Glyph,
+        IsDone = IsDone, IsSample = IsSample, Uid = Uid, Created = Created, Updated = Updated,
+    };
+
+    /// <summary>A copy with a new id (for "only this event" and "this and following" edits, and duplicates).</summary>
+    public EventItem Copy()
+    {
+        var c = Clone();
+        c.Id = Guid.NewGuid().ToString("N");
+        c.Uid = null;
+        c.Created = c.Updated = DateTime.Now;
+        return c;
+    }
+}
+
+/// <summary>Something on the calendar on a given day: one event, or one occurrence of a repeating event. Two
+/// occurrences are equal when they're the same event at the same start. This is what every page draws.</summary>
+public sealed class CalendarEvent : IEquatable<CalendarEvent>
+{
+    public required EventItem Item { get; init; }
     public required CalendarInfo Calendar { get; init; }
     public required DateTime Start { get; init; }
     public required DateTime End { get; init; }
-    public bool AllDay { get; init; }
-    public string? Location { get; init; }
-    public string? Notes { get; init; }
-    /// <summary>"Every week" and so on, or null for one-off events.</summary>
-    public string? Repeat { get; init; }
-    /// <summary>Overrides the calendar's icon (a task box, a bill…).</summary>
-    public string? Glyph { get; init; }
-    /// <summary>For linked items that can be finished (tasks, inspections): already done?</summary>
-    public bool IsDone { get; init; }
+
+    public string Title => Item.Title;
+    public bool AllDay => Item.AllDay;
+    public string? Location => Item.Location;
+    public string? Notes => Item.Notes;
+    public bool IsRepeating => Item.Repeat != null;
+    /// <summary>"Every week on Monday", or null for one-off events.</summary>
+    public string? Repeat => Item.Repeat?.Describe(Item.Start);
+    public string? Glyph => Item.Glyph;
+    public bool IsDone => Item.IsDone;
+    public int? ReminderMinutes => Item.ReminderMinutes;
 
     public string Color => Calendar.Color;
     public string Icon => Glyph ?? Calendar.Glyph;
     public LinkedApp? App => Calendar.App;
-    public bool IsOverdue => App?.CanBeDone == true && !IsDone && End.Date < DateTime.Today;
+    public bool ReadOnly => Calendar.ReadOnly;
+    public bool IsOverdue => App?.CanBeDone == true && !IsDone && !IsRepeating && End.Date < DateTime.Today;
 
     /// <summary>True if any part of the event falls on <paramref name="day"/>.</summary>
     public bool Overlaps(DateTime day) => AllDay
         ? Start.Date <= day.Date && End.Date >= day.Date
-        : Start < day.Date.AddDays(1) && End > day.Date;
+        : (Start < day.Date.AddDays(1) && End > day.Date) || (Start == End && Start.Date == day.Date);
 
     public bool IsMultiDay => AllDay ? End.Date > Start.Date : End.Date > Start.Date && End.TimeOfDay > TimeSpan.Zero;
 
-    /// <summary>"All day", "9:30 AM" or "9:30 – 10:00 AM" (12-hour time).</summary>
+    /// <summary>"All day", "9:30 AM" or "9:30 – 10:00 AM".</summary>
     public string TimeText
     {
         get
@@ -52,25 +119,69 @@ public sealed class CalendarEvent
             if (AllDay) return IsMultiDay ? $"All day · {Start:MMM d} – {End:MMM d}" : "All day";
             if (End <= Start) return Time(Start);
             if (Start.Date != End.Date) return $"{Start:MMM d} {Time(Start)} – {End:MMM d} {Time(End)}";
-            bool sameHalf = (Start.Hour < 12) == (End.Hour < 12);
-            return sameHalf ? $"{Start:h:mm} – {Time(End)}" : $"{Time(Start)} – {Time(End)}";
+            return Fmt.Range(Start, End);
         }
     }
 
-    /// <summary>The short time shown in a month square: "9:30a", "2p".</summary>
-    public string ShortTime => AllDay ? "" : (Start.Minute == 0 ? Start.ToString("%h") : Start.ToString("h:mm")) + (Start.Hour < 12 ? "a" : "p");
+    /// <summary>The short time shown in a month square: "9:30a", "2p" (or "14:00").</summary>
+    public string ShortTime => AllDay ? "" : Fmt.Short(Start);
 
-    public static string Time(DateTime t) => t.ToString("h:mm tt");
+    public static string Time(DateTime t) => Fmt.Time(t);
 
     public string DurationText
     {
         get
         {
             if (AllDay) { int days = (End.Date - Start.Date).Days + 1; return days == 1 ? "1 day" : $"{days} days"; }
-            var d = End - Start;
-            if (d.TotalMinutes < 60) return $"{d.TotalMinutes:0} min";
-            return d.Minutes == 0 ? $"{d.TotalHours:0} hr" : $"{(int)d.TotalHours} hr {d.Minutes} min";
+            return Fmt.Duration(End - Start);
         }
+    }
+
+    public bool Equals(CalendarEvent? other) => other is not null && other.Item.Id == Item.Id && other.Start == Start;
+    public override bool Equals(object? obj) => Equals(obj as CalendarEvent);
+    public override int GetHashCode() => HashCode.Combine(Item.Id, Start);
+    public static bool operator ==(CalendarEvent? a, CalendarEvent? b) => a is null ? b is null : a.Equals(b);
+    public static bool operator !=(CalendarEvent? a, CalendarEvent? b) => !(a == b);
+}
+
+/// <summary>Time formatting that follows the 12-/24-hour setting.</summary>
+public static class Fmt
+{
+    /// <summary>Set from Settings at start-up and when it changes.</summary>
+    public static bool Use24Hour { get; set; }
+
+    public static string Time(DateTime t) => Use24Hour ? t.ToString("HH:mm") : t.ToString("h:mm tt");
+
+    /// <summary>An hour label for the Day and Week views: "9 AM" or "09:00".</summary>
+    public static string Hour(int hour) => Use24Hour ? $"{hour:00}:00" : DateTime.Today.AddHours(hour).ToString("h tt");
+
+    public static string Short(DateTime t) => Use24Hour
+        ? t.ToString("HH:mm")
+        : (t.Minute == 0 ? t.ToString("%h") : t.ToString("h:mm")) + (t.Hour < 12 ? "a" : "p");
+
+    public static string Range(DateTime a, DateTime b)
+    {
+        if (Use24Hour) return $"{a:HH:mm} – {b:HH:mm}";
+        bool sameHalf = (a.Hour < 12) == (b.Hour < 12);
+        return sameHalf ? $"{a:h:mm} – {Time(b)}" : $"{Time(a)} – {Time(b)}";
+    }
+
+    public static string Duration(TimeSpan d)
+    {
+        if (d.TotalMinutes < 60) return $"{d.TotalMinutes:0} min";
+        if (d.TotalHours >= 24 && d.TotalHours % 24 == 0) return d.TotalDays == 1 ? "1 day" : $"{d.TotalDays:0} days";
+        return d.Minutes == 0 ? $"{(int)d.TotalHours} hr" : $"{(int)d.TotalHours} hr {d.Minutes} min";
+    }
+
+    /// <summary>"At the time", "15 minutes before", "1 day before" (all-day: "On the day", "1 day before").</summary>
+    public static string Reminder(int? minutes, bool allDay)
+    {
+        if (minutes is not int m) return "No reminder";
+        if (m == 0) return allDay ? "On the day" : "At the time";
+        if (m % 10080 == 0) return m == 10080 ? "1 week before" : $"{m / 10080} weeks before";
+        if (m % 1440 == 0) return m == 1440 ? "1 day before" : $"{m / 1440} days before";
+        if (m % 60 == 0) return m == 60 ? "1 hour before" : $"{m / 60} hours before";
+        return $"{m} minutes before";
     }
 }
 
@@ -92,12 +203,9 @@ public sealed class LinkedApp
     public bool TwoWay => SendsBack != null;
 }
 
-/// <summary>The made-up calendars and events the preview shows. Dates are worked out from today, so there's always
-/// something this week. Nothing is saved yet.</summary>
-public static class SampleData
+/// <summary>Every Bytehawk app DayHawk can link with.</summary>
+public static class LinkedApps
 {
-    // ----- Bytehawk apps that can be linked -----
-
     public static readonly LinkedApp TaskHawk = new()
     {
         Name = "TaskHawk", Glyph = Ic.Task, Color = "#2F7DD1", Kind = "To-do list", Repo = "adamglassner/taskflare", CanBeDone = true,
@@ -158,163 +266,8 @@ public static class SampleData
         SendsBack = "Turn on \"Wake me up for this\" on an early event to set a DawnHawk alarm.",
     };
 
-    /// <summary>Every Bytehawk app DayHawk can link with, in the order the Linked apps page shows them.</summary>
-    public static readonly LinkedApp[] Apps = [TaskHawk, PlanHawk, NoteHawk, InboxHawk, GuardHawk, LedgerHawk, BoardHawk, DeskHawk, RingHawk, DawnHawk];
+    /// <summary>In the order the Linked apps page shows them.</summary>
+    public static readonly LinkedApp[] All = [TaskHawk, PlanHawk, NoteHawk, InboxHawk, GuardHawk, LedgerHawk, BoardHawk, DeskHawk, RingHawk, DawnHawk];
 
-    // ----- Calendars -----
-
-    public static readonly CalendarInfo Personal = new() { Key = "personal", Name = "Personal", Color = "#E0533D", Glyph = Ic.Person };
-    public static readonly CalendarInfo Work = new() { Key = "work", Name = "Work", Color = "#3A6FD8", Glyph = Ic.Briefcase };
-    public static readonly CalendarInfo Family = new() { Key = "family", Name = "Family", Color = "#2E9B76", Glyph = Ic.People };
-    public static readonly CalendarInfo Birthdays = new() { Key = "birthdays", Name = "Birthdays", Color = "#D9468F", Glyph = Ic.Gift };
-
-    public static readonly CalendarInfo[] MyCalendars = [Personal, Work, Family, Birthdays];
-
-    /// <summary>One calendar per linked app that has sample items.</summary>
-    public static readonly CalendarInfo[] LinkedCalendars =
-    [
-        FromApp(TaskHawk, "TaskHawk tasks"),
-        FromApp(PlanHawk, "PlanHawk milestones"),
-        FromApp(NoteHawk, "NoteHawk reminders"),
-        FromApp(InboxHawk, "InboxHawk calendar"),
-        FromApp(GuardHawk, "GuardHawk inspections"),
-        FromApp(LedgerHawk, "LedgerHawk bills"),
-        FromApp(BoardHawk, "BoardHawk cards"),
-    ];
-
-    private static CalendarInfo FromApp(LinkedApp app, string name) =>
-        new() { Key = app.Name.ToLowerInvariant(), Name = name, Color = app.Color, Glyph = app.Glyph, App = app };
-
-    public static IEnumerable<CalendarInfo> AllCalendars => MyCalendars.Concat(LinkedCalendars);
-
-    public static CalendarInfo? CalendarFor(LinkedApp app) => LinkedCalendars.FirstOrDefault(c => c.App == app);
-
-    // ----- Events -----
-
-    public static readonly List<CalendarEvent> Events = Build(DateTime.Today);
-
-    /// <summary>Events on calendars that are showing.</summary>
-    public static IEnumerable<CalendarEvent> Visible => Events.Where(e => e.Calendar.IsVisible);
-
-    /// <summary>Showing events that touch <paramref name="day"/>: all-day ones first, then by start time.</summary>
-    public static List<CalendarEvent> On(DateTime day) =>
-        Visible.Where(e => e.Overlaps(day)).OrderByDescending(e => e.AllDay).ThenBy(e => e.Start).ThenBy(e => e.Title).ToList();
-
-    /// <summary>Linked items that should have been done by now.</summary>
-    public static IEnumerable<CalendarEvent> Overdue => Visible.Where(e => e.IsOverdue).OrderBy(e => e.End);
-
-    private static List<CalendarEvent> Build(DateTime today)
-    {
-        var list = new List<CalendarEvent>();
-        // The sample covers the month before this one to the month after next, so Month can be paged around a bit.
-        var first = new DateTime(today.Year, today.Month, 1).AddMonths(-1);
-        var last = first.AddMonths(4).AddDays(-1);
-
-        void At(CalendarInfo cal, DateTime day, int hour, int minute, int minutes, string title, string? where = null, string? notes = null, string? repeat = null, string? glyph = null, bool done = false)
-        {
-            var start = day.Date.AddHours(hour).AddMinutes(minute);
-            list.Add(new CalendarEvent { Title = title, Calendar = cal, Start = start, End = start.AddMinutes(minutes), Location = where, Notes = notes, Repeat = repeat, Glyph = glyph, IsDone = done });
-        }
-        void AllDay(CalendarInfo cal, DateTime day, string title, int days = 1, string? notes = null, string? repeat = null, string? glyph = null, bool done = false, string? where = null) =>
-            list.Add(new CalendarEvent { Title = title, Calendar = cal, Start = day.Date, End = day.Date.AddDays(days - 1), AllDay = true, Notes = notes, Repeat = repeat, Glyph = glyph, IsDone = done, Location = where });
-        DateTime D(int offset) => today.AddDays(offset);
-
-        CalendarInfo task = LinkedCalendars[0], plan = LinkedCalendars[1], note = LinkedCalendars[2], inbox = LinkedCalendars[3],
-            guard = LinkedCalendars[4], ledger = LinkedCalendars[5], board = LinkedCalendars[6];
-
-        // Repeating events across the whole sample range
-        for (var d = first; d <= last; d = d.AddDays(1))
-        {
-            switch (d.DayOfWeek)
-            {
-                case DayOfWeek.Monday:
-                    At(Work, d, 9, 30, 15, "Team stand-up", "RingHawk call", repeat: "Every Monday, Wednesday and Friday");
-                    break;
-                case DayOfWeek.Tuesday:
-                    At(Personal, d, 18, 30, 60, "Gym", "Riverside Fitness", repeat: "Every Tuesday and Thursday");
-                    break;
-                case DayOfWeek.Wednesday:
-                    At(Work, d, 9, 30, 15, "Team stand-up", "RingHawk call", repeat: "Every Monday, Wednesday and Friday");
-                    break;
-                case DayOfWeek.Thursday:
-                    At(Personal, d, 18, 30, 60, "Gym", "Riverside Fitness", repeat: "Every Tuesday and Thursday");
-                    At(Work, d, 14, 0, 30, "1:1 with Jordan", "Jordan's office", "Bring the hiring plan.", "Every Thursday");
-                    break;
-                case DayOfWeek.Friday:
-                    At(Work, d, 9, 30, 15, "Team stand-up", "RingHawk call", repeat: "Every Monday, Wednesday and Friday");
-                    At(Family, d, 19, 30, 150, "Movie night", "Living room", "Kids pick this week.", "Every Friday");
-                    break;
-                case DayOfWeek.Saturday:
-                    At(Family, d, 10, 0, 90, "Soccer practice", "Maple Park field 2", "Bring orange slices.", "Every Saturday");
-                    break;
-            }
-            if (d.Day == 1)
-                AllDay(ledger, d, "Rent due · $1,450", notes: "Paid from checking.", repeat: "Monthly on the 1st", glyph: Ic.Money, done: d < today);
-            if (d.Day == 15)
-                AllDay(ledger, d, "Payday", notes: "From LedgerHawk: expected income.", repeat: "Twice a month", glyph: Ic.Wallet, done: d < today);
-        }
-
-        // One-off events, near today
-        At(Personal, D(-6), 9, 0, 45, "Oil change", "Quick Lube on 5th St");
-        At(Personal, D(-3), 11, 0, 45, "Haircut", "Shear Delight");
-        At(Work, D(1), 12, 30, 60, "Lunch with Priya", "Corner Bistro");
-        At(Work, D(3), 10, 0, 120, "Quarterly planning", "Big conference room", "Agenda in the shared notebook.");
-        At(Personal, D(5), 8, 0, 60, "Dentist", "Bright Smile Dental", "Cleaning and checkup.");
-        At(Family, D(6), 18, 0, 150, "Mom and Dad over for dinner", "Home", "Making the lasagna.");
-        At(Work, D(8), 15, 0, 60, "Design review", "Room 4B");
-        At(Family, D(9), 18, 30, 90, "School holiday concert", "Lincoln Elementary gym");
-        At(Personal, D(11), 19, 0, 120, "Book club", "Dana's house", "This month: a mystery novel.");
-        AllDay(Work, D(15), "Out of office", 3, "Back on the " + D(18).Day + Suffix(D(18).Day) + ".", where: "Lake cabin");
-        At(Work, D(22), 13, 0, 60, "Interview: front-end developer", "RingHawk call");
-        At(Personal, D(25), 10, 0, 240, "Volunteer at the food bank", "Community Food Bank");
-        AllDay(Birthdays, D(-10), "Alex's birthday", repeat: "Every year", glyph: Ic.Gift);
-        AllDay(Birthdays, D(4), "Sam's birthday", notes: "Gift is in the hall closet.", repeat: "Every year", glyph: Ic.Gift);
-        AllDay(Birthdays, D(19), "Grandma's birthday", notes: "Call her in the morning.", repeat: "Every year", glyph: Ic.Gift);
-
-        // Linked apps
-        AllDay(task, D(-1), "Order holiday cards", notes: "List: Holiday prep.", glyph: Ic.Unchecked);
-        AllDay(task, D(-4), "Return library books", glyph: Ic.Checked, done: true);
-        AllDay(task, D(0), "Call the plumber", notes: "List: House.", glyph: Ic.Unchecked);
-        AllDay(task, D(2), "Renew car registration", notes: "List: Errands. Needs the inspection slip.", glyph: Ic.Unchecked);
-        AllDay(task, D(7), "Send RSVP for the wedding", notes: "List: Personal.", glyph: Ic.Unchecked);
-        AllDay(task, D(12), "Clean the gutters", notes: "List: House.", glyph: Ic.Unchecked);
-        AllDay(plan, D(10), "Kitchen remodel: cabinets installed", notes: "Milestone in the Kitchen remodel project.", glyph: Ic.Milestone);
-        AllDay(plan, D(18), "Website launch", notes: "Milestone in the Website relaunch project.", glyph: Ic.Milestone);
-        At(note, D(3), 8, 30, 0, "Read the notes before planning", notes: "Reminder on the note \"Q1 planning\".", glyph: Ic.AlertOn);
-        At(note, D(6), 16, 0, 0, "Buy lasagna ingredients", notes: "Checklist in the note \"Recipes\".", glyph: Ic.AlertOn);
-        At(inbox, D(2), 13, 0, 30, "Call with the print vendor", "RingHawk call", "Invite from InboxHawk. You said Yes.");
-        At(inbox, D(13), 12, 0, 60, "Webinar: budgeting basics", "Online", "Invite from InboxHawk. You said Maybe.");
-        At(guard, D(4), 8, 0, 30, "Forklift inspection", "Warehouse, dock 3", "Daily pre-use checklist.", glyph: Ic.Clipboard);
-        At(guard, D(16), 10, 0, 30, "Fire drill", "Main building", glyph: Ic.Warning);
-        AllDay(guard, D(-2), "Ladder inspection", notes: "Monthly inspection.", glyph: Ic.Clipboard);
-        AllDay(guard, D(21), "Forklift training certification due", glyph: Ic.School);
-        AllDay(ledger, D(9), "Electric bill · $96.40", glyph: Ic.Receipt);
-        AllDay(ledger, D(14), "Car payment · $312.00", glyph: Ic.Receipt);
-        AllDay(board, D(5), "Fix the sign-in bug", notes: "Board: Website relaunch · column: In progress.", glyph: Ic.Board);
-        AllDay(board, D(11), "Write the launch blog post", notes: "Board: Website relaunch · column: To do.", glyph: Ic.Board);
-
-        return list.OrderBy(e => e.Start).ToList();
-    }
-
-    public static string Suffix(int day) => (day % 100) is 11 or 12 or 13 ? "th" : (day % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
-
-    /// <summary>"Today", "Tomorrow", "Yesterday", "Wednesday" (this week) or "Wed, Dec 9".</summary>
-    public static string DayName(DateTime day)
-    {
-        int diff = (day.Date - DateTime.Today).Days;
-        return diff switch
-        {
-            0 => "Today",
-            1 => "Tomorrow",
-            -1 => "Yesterday",
-            > 1 and < 7 => day.ToString("dddd"),
-            _ => day.ToString(day.Year == DateTime.Today.Year ? "ddd, MMM d" : "ddd, MMM d, yyyy"),
-        };
-    }
-
-    /// <summary>The Sunday on or before <paramref name="day"/> (weeks start on Sunday).</summary>
-    public static DateTime WeekStart(DateTime day) => day.Date.AddDays(-(int)day.DayOfWeek);
-
-    /// <summary>The first square of a month grid: the Sunday on or before the 1st.</summary>
-    public static DateTime GridStart(DateTime month) => WeekStart(new DateTime(month.Year, month.Month, 1));
+    public static LinkedApp? Find(string name) => All.FirstOrDefault(a => a.Name == name);
 }

@@ -36,17 +36,54 @@ public static class Screenshots
                 window.GoTo(module.Key, force: true);
                 await Capture(window, $"{n++:00}-{module.Key}-{mode.ToLowerInvariant()}");
             }
-            var linked = SampleData.Visible.First(e => e.Start.Date >= DateTime.Today && e.App != null);
+            var soon = CalendarStore.Between(DateTime.Today, DateTime.Today.AddDays(30));
+            var linked = soon.First(e => e.App != null);
             window.OpenDay(linked.Start, linked);
             await Capture(window, $"{n++:00}-month-linked-event-{mode.ToLowerInvariant()}");
-            var mine = SampleData.Visible.First(e => e.Start.Date > DateTime.Today && e.App == null && e.Repeat == null && e.Location != null);
+            var mine = soon.First(e => e.Start.Date > DateTime.Today && e.App == null && e.Repeat == null && e.Location != null);
             window.OpenDay(mine.Start, mine);
             await Capture(window, $"{n++:00}-month-event-{mode.ToLowerInvariant()}");
-            window.OpenDay(DateTime.Today.AddMonths(1));
-            await Capture(window, $"{n++:00}-month-next-{mode.ToLowerInvariant()}");
+            window.SelectedDay = DateTime.Today;
+            SearchView.LastQuery = "birthday";
+            window.GoTo("search", force: true);
+            await Capture(window, $"{n++:00}-search-{mode.ToLowerInvariant()}");
+            SearchView.LastQuery = "";
+
+            // The event editor and the calendar dialog, drawn off-screen.
+            var editing = soon.First(e => e.IsRepeating && e.App == null);
+            HawkDialog.TestResponder = d => { CaptureDialog(d, $"{n++:00}-event-dialog-{mode.ToLowerInvariant()}"); return false; };
+            EventDialog.Edit(editing);
+            HawkDialog.TestResponder = d => { CaptureDialog(d, $"{n++:00}-new-event-dialog-{mode.ToLowerInvariant()}"); return false; };
+            EventDialog.New(EventDialog.Draft(EventDialog.NextSlot(DateTime.Today)));
+            HawkDialog.TestResponder = d => { CaptureDialog(d, $"{n++:00}-calendar-dialog-{mode.ToLowerInvariant()}"); return false; };
+            CalendarDialog.Edit(CalendarStore.MyCalendars.First());
+            HawkDialog.TestResponder = null;
             window.OpenDay(DateTime.Today);
         }
         return _failures;
+    }
+
+    /// <summary>Lays a dialog out without showing it and saves it as a PNG.</summary>
+    private static void CaptureDialog(Window dialog, string name)
+    {
+        try
+        {
+            var root = (FrameworkElement)dialog.Content;
+            root.Measure(new Size(dialog.Width, double.PositiveInfinity));
+            root.Arrange(new Rect(root.DesiredSize));
+            root.UpdateLayout();
+            var bmp = new RenderTargetBitmap((int)(root.ActualWidth * Scale), (int)(root.ActualHeight * Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
+            bmp.Render(root);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bmp));
+            using var file = File.Create(Path.Combine(OutputFolder!, name + ".png"));
+            png.Save(file);
+        }
+        catch (Exception ex)
+        {
+            _failures++;
+            File.WriteAllText(Path.Combine(OutputFolder!, name + ".error.txt"), ex.ToString());
+        }
     }
 
     private static async Task Capture(Window window, string name)

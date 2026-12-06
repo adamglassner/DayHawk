@@ -40,6 +40,7 @@ public partial class App : Application
             if (e.Args[i] == "--screenshots") Screenshots.OutputFolder = e.Args[i + 1];
             if (e.Args[i] == "--page") StartPage = e.Args[i + 1].ToLowerInvariant();
         }
+        bool minimized = e.Args.Contains("--minimized");
 
         // One DayHawk at a time: a second launch brings the running one to the front.
         if (!SelfTest.IsRunning && !Screenshots.IsRunning)
@@ -60,8 +61,14 @@ public partial class App : Application
             listener.Start();
         }
 
-        Settings = AppSettings.Load();
+        Settings = SelfTest.IsRunning || Screenshots.IsRunning ? new AppSettings() : AppSettings.Load();
+        DayHawk.Models.Fmt.Use24Hour = Settings.Use24Hour;
+        Dates.FirstDay = Settings.FirstDayOfWeek;
         ApplyTheme(Settings.Theme);
+        if (SelfTest.IsRunning || Screenshots.IsRunning)
+            CalendarStore.ResetForTests(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DayHawk-test-" + Environment.ProcessId));
+        else
+            CalendarStore.Load();
 
         // Last-resort safety net: report unexpected errors instead of closing the app.
         DispatcherUnhandledException += (_, args) =>
@@ -81,6 +88,7 @@ public partial class App : Application
         base.OnStartup(e);
         var window = new MainWindow();
         MainWindow = window;
+        if (minimized) window.WindowState = WindowState.Minimized;
         window.Show();
     }
 

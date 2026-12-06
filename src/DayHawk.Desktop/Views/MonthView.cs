@@ -18,6 +18,8 @@ public sealed class MonthView : UserControl
     private readonly Grid _grid = new();
     private readonly ContentControl _side = new() { Focusable = false };
     private readonly List<Border> _cells = [];
+    private Point? _dragStart;
+    private DateTime? _dragFromDay;
     private int _chips;
 
     /// <summary>The first of the month being shown.</summary>
@@ -47,7 +49,7 @@ public sealed class MonthView : UserControl
         left.Children.Add(Header().Also(h => DockPanel.SetDock(h, Dock.Top)));
 
         var weekdays = new UniformGrid { Columns = 7, Margin = new Thickness(0, 0, 0, 6) };
-        foreach (var name in new[] { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" })
+        foreach (var name in Dates.WeekDays.Select(d => d.ToString()[..3]))
             weekdays.Children.Add(Ui.Text(name.ToUpperInvariant(), muted: true, size: 11, weight: FontWeights.SemiBold).Also(t => t.Margin = new Thickness(10, 0, 0, 0)));
         DockPanel.SetDock(weekdays, Dock.Top);
         left.Children.Add(weekdays);
@@ -79,15 +81,12 @@ public sealed class MonthView : UserControl
     {
         var dock = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
 
-        // View switcher: Month is this page; the others open their own sections.
         var views = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var (key, label) in new[] { ("day", "Day"), ("week", "Week"), ("month", "Month"), ("year", "Year"), ("agenda", "Agenda") })
-        {
-            var chip = new RadioButton { Style = Ui.S("ChipRadio"), Content = label, GroupName = "MonthViews", IsChecked = key == "month", Margin = new Thickness(0, 0, 6, 0) };
-            if (key != "month") chip.Click += (_, _) => MainWindow.Instance?.GoTo(key);
-            System.Windows.Automation.AutomationProperties.SetName(chip, label + " view");
-            views.Children.Add(chip);
-        }
+        var print = new Button { Style = Ui.S("GhostButton"), Margin = new Thickness(0, 0, 14, 0), ToolTip = "Print this month", Content = Ui.Icon(Ic.Print, 15) };
+        print.Click += (_, _) => Printing.Print(_grid, Month.ToString("MMMM yyyy"));
+        System.Windows.Automation.AutomationProperties.SetName(print, "Print");
+        views.Children.Add(print);
+        views.Children.Add(ViewChips.Make("month"));
         DockPanel.SetDock(views, Dock.Right);
         dock.Children.Add(views);
 
@@ -188,7 +187,7 @@ public sealed class MonthView : UserControl
         _grid.Children.Clear();
         _cells.Clear();
         _chips = 0;
-        var start = SampleData.GridStart(Month);
+        var start = Dates.GridStart(Month);
         for (int i = 0; i < 42; i++)
         {
             var day = start.AddDays(i);
@@ -224,10 +223,12 @@ public sealed class MonthView : UserControl
         numText.HorizontalAlignment = HorizontalAlignment.Center;
         num.Child = numText;
         numRow.Children.Add(num);
+        if (column == 0 && App.Settings.ShowWeekNumbers)
+            numRow.Children.Add(Ui.Text($"W{Dates.WeekNumber(day)}", muted: true, size: 10.5).Also(w => { w.Margin = new Thickness(6, 0, 0, 0); w.Opacity = 0.7; }));
         DockPanel.SetDock(numRow, Dock.Top);
         dock.Children.Add(numRow);
 
-        var events = SampleData.On(day);
+        var events = CalendarStore.On(day);
         var more = Ui.Text("", muted: true, size: 11.5, weight: FontWeights.SemiBold);
         more.Margin = new Thickness(6, 1, 0, 0);
         more.Visibility = Visibility.Collapsed;
@@ -254,8 +255,22 @@ public sealed class MonthView : UserControl
             more.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
         };
 
+        cell.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) { e.Handled = true; Select(day); NewOn(day); } };
         cell.MouseLeftButtonUp += (_, e) => { e.Handled = true; Select(day); Focus(); };
-        cell.ToolTip = $"{day:dddd, MMMM d}" + (events.Count == 0 ? "" : $" · {HomeView.Plural(events.Count, "event")}");
+        cell.MouseRightButtonUp += (_, e) => { Select(day); };
+        cell.ContextMenu = DayMenu(day);
+        cell.AllowDrop = true;
+        cell.DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(typeof(CalendarEvent)) ? DragDropEffects.Move : DragDropEffects.None; e.Handled = true; };
+        cell.Drop += (_, e) =>
+        {
+            if (e.Data.GetData(typeof(CalendarEvent)) is not CalendarEvent moved) return;
+            e.Handled = true;
+            var from = _dragFromDay ?? moved.Start.Date;
+            var shift = day - from;
+            if (shift == TimeSpan.Zero) return;
+            if (TimelineView.MoveEvent(moved, moved.Start + shift, moved.End + shift)) { Selected = day; SelectedEvent = null; Remember(); }
+        };
+        cell.ToolTip = $"{day:dddd, MMMM d}" + (events.Count == 0 ? "" : $" · {Dates.Plural(events.Count, "event")}");
         System.Windows.Automation.AutomationProperties.SetName(cell, day.ToString("dddd, MMMM d"));
         return cell;
     }
@@ -286,7 +301,41 @@ public sealed class MonthView : UserControl
         chip.Child = row;
         chip.ToolTip = $"{ev.Title}\n{ev.TimeText}" + (ev.Location != null ? $"\n{ev.Location}" : "") + (ev.App != null ? $"\nFrom {ev.App.Name}" : "");
         chip.MouseLeftButtonUp += (_, e) => { e.Handled = true; Select(day, ev); Focus(); };
+        chip.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2) { e.Handled = true; EventDialog.Edit(ev); return; }
+            _dragStart = e.GetPosition(this);
+        };
+        chip.MouseMove += (_, e) =>
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || ev.ReadOnly || _dragStart == null) return;
+            var p = e.GetPosition(this);
+            if (Math.Abs(p.X - _dragStart.Value.X) < 5 && Math.Abs(p.Y - _dragStart.Value.Y) < 5) return;
+            _dragStart = null;
+            _dragFromDay = day;
+            chip.Opacity = 0.4;
+            DragDrop.DoDragDrop(chip, new DataObject(typeof(CalendarEvent), ev), DragDropEffects.Move);
+            chip.Opacity = 1;
+            _dragFromDay = null;
+        };
+        chip.ContextMenu = EventParts.Menu(ev);
         return chip;
+    }
+
+    private ContextMenu DayMenu(DateTime day)
+    {
+        var menu = new ContextMenu();
+        var add = new MenuItem { Header = $"New event on {day:MMM d}", Icon = Ui.Icon(Ic.CalendarAdd, 14) };
+        add.Click += (_, _) => NewOn(day);
+        var allDay = new MenuItem { Header = "New all-day event", Icon = Ui.Icon(Ic.Calendar, 14) };
+        allDay.Click += (_, _) => EventDialog.New(EventDialog.Draft(day, day, allDay: true));
+        var open = new MenuItem { Header = "Open in Day view", Icon = Ui.Icon(Ic.Today, 14) };
+        open.Click += (_, _) => { if (MainWindow.Instance is { } w) { w.SelectedDay = day; w.GoTo("day", force: true); } };
+        menu.Items.Add(add);
+        menu.Items.Add(allDay);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(open);
+        return menu;
     }
 
     /// <summary>Outlines the picked day without rebuilding the grid.</summary>
@@ -316,28 +365,28 @@ public sealed class MonthView : UserControl
     private void BuildSide()
     {
         var sp = new StackPanel();
-        string near = SampleData.DayName(Selected);
+        string near = Dates.DayName(Selected);
         string kicker = near is "Today" or "Tomorrow" or "Yesterday" ? $"{near} · {Selected:dddd}" : Selected.ToString("dddd");
         sp.Children.Add(Ui.Text(kicker.ToUpperInvariant(),
             size: 11.5, weight: FontWeights.SemiBold, brushKey: Selected == DateTime.Today ? "Brush.Accent" : "Brush.TextMuted"));
         sp.Children.Add(new TextBlock { Text = Selected.ToString("MMMM d"), Style = Ui.S("PageTitle"), FontSize = 26, Margin = new Thickness(0, 2, 0, 2) });
 
-        var events = SampleData.On(Selected);
+        var events = CalendarStore.On(Selected);
         int own = events.Count(e => e.App == null), linked = events.Count - own;
-        string summary = events.Count == 0 ? "Nothing planned." : HomeView.Plural(own, "event") + (linked > 0 ? $" · {HomeView.Plural(linked, "item")} from linked apps" : "");
+        string summary = events.Count == 0 ? "Nothing planned." : Dates.Plural(own, "event") + (linked > 0 ? $" · {Dates.Plural(linked, "item")} from linked apps" : "");
         sp.Children.Add(Ui.Text(summary, muted: true, size: 13).Also(t => t.Margin = new Thickness(0, 0, 0, 16)));
 
         if (SelectedEvent != null && SelectedEvent.Overlaps(Selected) && SelectedEvent.Calendar.IsVisible)
             sp.Children.Add(Details(SelectedEvent));
 
-        var add = new Button { Style = Ui.S("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14), Tag = "Adding events" };
+        var add = new Button { Style = Ui.S("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14), ToolTip = "Or double-click a day" };
         add.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Icon(Ic.Add, 14).Also(i => i.Margin = new Thickness(0, 0, 7, 0)), new TextBlock { Text = $"New event on {Selected:MMM d}", VerticalAlignment = VerticalAlignment.Center } } };
-        add.Click += (s, _) => Toaster.Soon(s);
+        add.Click += (_, _) => NewOn(Selected);
         sp.Children.Add(add);
 
         if (events.Count == 0)
         {
-            sp.Children.Add(Ui.Wrap("A free day. Double-click a square to add an event here once adding events arrives.", muted: true, size: 12.5, lineHeight: 18));
+            sp.Children.Add(Ui.Wrap("A free day. Double-click a square to add an event there.", muted: true, size: 12.5, lineHeight: 18));
         }
         else
         {
@@ -361,6 +410,20 @@ public sealed class MonthView : UserControl
         sp.Children.Add(EventParts.MiniMonth(Selected, Selected));
         _side.Content = sp;
     }
+
+    private static Button ActionButton(string label, string glyph, Action onClick, bool primary = false, string? tip = null)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Ui.Icon(glyph, 14).Also(i => { if (label.Length > 0) i.Margin = new Thickness(0, 0, 7, 0); }));
+        if (label.Length > 0) row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        var b = new Button { Style = Ui.S(primary ? "PrimaryButton" : "GhostButton"), Content = row, Margin = new Thickness(0, 0, 8, 8), ToolTip = tip ?? label };
+        System.Windows.Automation.AutomationProperties.SetName(b, tip ?? label);
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    /// <summary>New event on a day: at the next half hour today, or at the start of the work day.</summary>
+    public static void NewOn(DateTime day) => EventDialog.New(EventDialog.Draft(EventDialog.NextSlot(day)));
 
     /// <summary>The picked event: when, where, which calendar, repeat, notes, and for linked items what syncing does.</summary>
     private FrameworkElement Details(CalendarEvent ev)
@@ -390,6 +453,7 @@ public sealed class MonthView : UserControl
         if (ev.Location != null) Line(Ic.Location, ev.Location);
         Line(ev.Calendar.Glyph, ev.Calendar.Name);
         if (ev.Repeat != null) Line(Ic.Repeat, ev.Repeat);
+        if (ev.ReminderMinutes != null && !ev.ReadOnly) Line(Ic.Alert, Fmt.Reminder(ev.ReminderMinutes, ev.AllDay));
         if (ev.Notes != null) Line(Ic.Document, ev.Notes);
         if (ev.IsOverdue) Line(Ic.Warning, "Overdue: not done in " + ev.App!.Name + " yet.", "Brush.Danger");
         else if (ev.IsDone) Line(Ic.CheckCircle, "Done in " + ev.App!.Name + ".", "Brush.Positive");
@@ -406,13 +470,17 @@ public sealed class MonthView : UserControl
             sp.Children.Add(link);
             buttons.Children.Add(Ui.SoonButton($"Opening items in {app.Name}", Ic.ArrowRight, $"Open in {app.Name}", "PrimaryButton").Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
             if (app.CanBeDone && !ev.IsDone)
-                buttons.Children.Add(Ui.SoonButton("Marking linked items done", Ic.Check, "Mark done").Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
+                buttons.Children.Add(Ui.SoonButton($"Marking {app.Name} items done", Ic.Check, "Mark done").Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
+        }
+        else if (ev.ReadOnly)
+        {
+            buttons.Children.Add(Ui.Wrap($"From the subscribed calendar {ev.Calendar.Name}: change it where it comes from.", muted: true, size: 12, lineHeight: 17));
         }
         else
         {
-            buttons.Children.Add(Ui.SoonButton("Editing events", Ic.CalendarClock, "Edit", "PrimaryButton").Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
-            buttons.Children.Add(Ui.SoonButton("Reminders", Ic.Alert, "Remind me").Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
-            buttons.Children.Add(Ui.SoonButton("Deleting events", Ic.Delete, null, tooltip: "Delete").Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
+            buttons.Children.Add(ActionButton("Edit", Ic.CalendarClock, () => EventDialog.Edit(ev), primary: true));
+            buttons.Children.Add(ActionButton("Duplicate", Ic.Add, () => EventParts.Duplicate(ev)));
+            buttons.Children.Add(ActionButton("", Ic.Delete, () => EventDialog.Delete(ev), tip: "Delete"));
         }
         sp.Children.Add(buttons);
 
