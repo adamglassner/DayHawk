@@ -4,28 +4,33 @@
 
 A free calendar for Windows from **Bytehawk Studio**, part of the Hawk suite. Use it on its own, or link it with the calendars and dates in your other Bytehawk apps (TaskHawk due dates, PlanHawk milestones, NoteHawk reminders, InboxHawk meetings, GuardHawk inspections, LedgerHawk bills, BoardHawk cards and more) so everything is on one calendar and stays in sync. It uses Bytehawk's Hawkline look (the same left sidebar as GuardHawk, LedgerHawk, NoteHawk and the other Hawk apps).
 
-> **Early preview shell (0.1.0):** a made-up sample calendar you can browse on the Home, Month, Agenda and Linked apps pages. Adding events, saving, linking your real Bytehawk apps and the other sections are marked coming soon.
+> **0.2.0:** a full working calendar. Linking with the other Bytehawk apps is the next step (you can preview it with sample dates).
 
-## What works
+## What it does
 
-- **Home:** today's events, the next 7 days, a mini month, what your linked apps have due in the next two weeks, and anything overdue.
-- **Month:** six weeks at a glance with each day's events (as many as fit, then "+N more"). Click a day to see its schedule on the right, or click an event for its details: time, place, calendar, repeat, notes and, for linked items, which app it came from and what syncing does. Page through months, jump to today, and use the mini calendar.
-- **Agenda:** the next 30 days as one list grouped by day. Show everything, just your calendars or just what Bytehawk apps bring in, and hide repeating events.
-- **Linked apps:** every Bytehawk app DayHawk can link with, what it brings in and what two-way sync sends back. Each app's switch shows or hides its sample dates.
-- **Calendars in the sidebar:** click any calendar (yours or a linked app's) to show or hide it everywhere.
-- 12-hour times, weeks starting on Sunday, light and dark mode.
-- Day, Week, Year, Find a time and Settings pages show what's planned for them.
+- **Day, Week, Month, Year and Agenda views.** Day and Week are hour-by-hour: click or drag to add an event, drag to move it (to another day too), drag its bottom edge to change when it ends. Month: double-click a day to add, drag events between days. Year: busy days shaded. Print Month, Year and Agenda.
+- **Events** with title, calendar, all day, start and end, place, notes, reminder and repeat. Repeat every day / week (on chosen days) / month (same date, or "2nd Tuesday", "last Friday") / year, every N, until a date or N times. Change or delete one occurrence, this and following, or all. Undo with Ctrl+Z.
+- **Reminders** pop up in the corner of the screen with Snooze and Dismiss. Optionally start with Windows so they always show.
+- **Calendars** with your own names, colors and icons; show/hide any of them from the sidebar.
+- **Subscribe** to online calendars by .ics address (Google, Outlook.com, iCloud, holidays, sports, school).
+- **Import and export .ics** files (Google Calendar, Outlook, Apple Calendar).
+- **Search** everything (Ctrl+F) and **Find a time** that's free in your work hours.
+- **Settings:** light/dark, first day of the week, 12- or 24-hour time, week numbers, work hours and days, defaults for new events.
+- Everything is saved on your PC in `%AppData%\DayHawk\calendar.json` (plus a backup of the previous version).
 
 ### Shortcuts
 
 | Key | Does |
 |---|---|
-| Ctrl+T | Go to today on the Month page |
-| Left / Right / Up / Down | Move the picked day (Month) |
-| Page Up / Page Down | Previous / next month |
-| T | Today (Month) |
-| Esc | Close an event's details |
-| Ctrl+N / Ctrl+F | New event / search (coming soon) |
+| Ctrl+N | New event |
+| Ctrl+F | Search |
+| Ctrl+T | Today |
+| Ctrl+1 … Ctrl+5 | Day, Week, Month, Year, Agenda |
+| ← / → | Previous / next day, week or year |
+| Arrow keys, Page Up / Down | Move the picked day / month (Month) |
+| Ctrl+Z | Undo the last delete or move |
+| Ctrl+Enter | Save in the event editor |
+| Ctrl+scroll | Zoom Day and Week |
 | Ctrl+, | Settings |
 
 ## Linking with other Bytehawk apps
@@ -43,16 +48,13 @@ A free calendar for Windows from **Bytehawk Studio**, part of the Hawk suite. Us
 | RingHawk | Scheduled calls, with a Join button | Two-way |
 | DawnHawk | Alarms on the Day and Week views | Two-way |
 
-Only apps you actually have are offered, and you pick which lists, projects, notebooks, boards or sites to bring in. Unlinking never deletes anything in the other app.
+Coming next. Only apps you actually have will be offered, and you pick which lists, projects, notebooks, boards or sites to bring in. Unlinking never deletes anything in the other app.
 
 ## Planned
 
-- Adding, editing and deleting events, with reminders and repeats
-- Day, Week and Year views, drag to create and move events
-- Real linking with the Bytehawk apps above
-- Import and export .ics, subscribe to Google, Outlook and iCloud calendars, holiday calendars
-- Find a time and booking links
-- DayHawk Server (self-hosted) to keep DayHawk the same on every PC
+- Real linking with the Bytehawk apps above (each app gets a small calendar feed DayHawk can read and update)
+- DayHawk Server (self-hosted) to keep DayHawk the same on every PC, share calendars, invite people and booking links
+- Holiday calendars built in
 
 ## Run it
 
@@ -66,8 +68,12 @@ Only apps you actually have are offered, and you pick which lists, projects, not
 | Path | What |
 |---|---|
 | `src/DayHawk.Desktop` | WPF (.NET 8) app |
-| `src/DayHawk.Desktop/Models/CalendarData.cs` | calendars, events, the linkable Bytehawk apps and the sample calendar |
-| `src/DayHawk.Desktop/Models/ModuleCatalog.cs` | every sidebar section and its planned features |
+| `src/DayHawk.Desktop/Models/CalendarData.cs` | calendars, events, occurrences and the linkable Bytehawk apps |
+| `src/DayHawk.Desktop/Models/RepeatRule.cs` | repeating events |
+| `src/DayHawk.Desktop/Services/CalendarStore.cs` | saving, loading and what's on each day |
+| `src/DayHawk.Desktop/Services/Ics.cs` | .ics import, export and subscriptions |
+| `src/DayHawk.Desktop/Views/EventDialog.cs` | the event editor |
+| `src/DayHawk.Desktop/Views/TimelineView.cs` | the Day and Week pages |
 | `src/DayHawk.Desktop/Views/MonthView.cs` | the Month page |
 | `src/DayHawk.Desktop/Views/LinkedAppsView.cs` | the Linked apps page |
 | `src/DayHawk.Desktop/Services/SelfTest.cs` | `DayHawk.exe --self-test <file>`, run by CI |
